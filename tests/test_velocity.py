@@ -44,6 +44,40 @@ class TestVelocityTracker(unittest.TestCase):
         self.assertEqual(metrics.count, 3)
         self.assertEqual(metrics.sum_amount, 40.0)
 
+    def test_oldest_bucket_survives_until_window_elapses(self):
+        tracker = VelocityTracker(window_seconds=10, bucket_seconds=1)
+        tracker.record_event(entity_id="acc_old", amount=50.0, timestamp=1000.0)
+
+        # 9 seconds later: still inside the 10-second window.
+        in_window = tracker.get_velocity(entity_id="acc_old", timestamp=1009.0)
+        self.assertEqual(in_window.count, 1)
+        self.assertEqual(in_window.sum_amount, 50.0)
+
+        # 10 seconds later: the window has fully elapsed.
+        expired = tracker.get_velocity(entity_id="acc_old", timestamp=1010.0)
+        self.assertEqual(expired.count, 0)
+
+    def test_late_event_outside_window_is_ignored(self):
+        tracker = VelocityTracker(window_seconds=60, bucket_seconds=1)
+        tracker.record_event(entity_id="acc_late", amount=100.0, timestamp=1120.0)
+
+        # A late event 120s old maps to the same ring slot but is outside the
+        # window; it must not overwrite the newer, still-valid bucket.
+        tracker.record_event(entity_id="acc_late", amount=999.0, timestamp=1000.0)
+
+        result = tracker.get_velocity(entity_id="acc_late", timestamp=1125.0)
+        self.assertEqual(result.count, 1)
+        self.assertEqual(result.sum_amount, 100.0)
+
+    def test_late_event_within_window_still_counts(self):
+        tracker = VelocityTracker(window_seconds=60, bucket_seconds=1)
+        tracker.record_event(entity_id="acc_reorder", amount=10.0, timestamp=1120.0)
+        tracker.record_event(entity_id="acc_reorder", amount=20.0, timestamp=1115.0)
+
+        result = tracker.get_velocity(entity_id="acc_reorder", timestamp=1125.0)
+        self.assertEqual(result.count, 2)
+        self.assertEqual(result.sum_amount, 30.0)
+
     def test_many_bucket_window(self):
         tracker = VelocityTracker(window_seconds=100000, bucket_seconds=1)
         now = 1_000_000.0

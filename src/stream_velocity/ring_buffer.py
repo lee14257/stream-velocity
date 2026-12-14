@@ -49,7 +49,9 @@ class BucketedRingBuffer:
         if min_valid_bucket <= self.trailing_bucket:
             return
 
-        while self.trailing_bucket < min_valid_bucket:
+        # Expire buckets strictly older than the window. Bucket `min_valid_bucket`
+        # is still valid, so stop the sweep just before it.
+        while self.trailing_bucket + 1 < min_valid_bucket:
             self.trailing_bucket += 1
             slot_idx = self.trailing_bucket % self.num_buckets
             if self.last_bucket_idx[slot_idx] == self.trailing_bucket:
@@ -62,6 +64,12 @@ class BucketedRingBuffer:
     def record(self, timestamp: float, amount: float = 0.0) -> None:
         slot_idx, total_buckets = self._get_current_slot(timestamp)
         self._evict_stale(total_buckets)
+
+        # Drop events that fall entirely outside the current window. A late
+        # event must not overwrite a newer, still-valid bucket that reuses the
+        # same ring slot.
+        if total_buckets <= self.trailing_bucket:
+            return
 
         # Evict stale data if slot belongs to a previous window iteration.
         if self.last_bucket_idx[slot_idx] != total_buckets:
